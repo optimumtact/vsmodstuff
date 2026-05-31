@@ -16,7 +16,7 @@ This tool is a Python-based CLI application designed to help Vintage Story serve
 The tool uses `uv` for dependency management. To run the tool:
 
 ```bash
-uv run python main.py [COMMAND]
+uv run main.py [COMMAND]
 ```
 
 ## Commands
@@ -24,47 +24,47 @@ uv run python main.py [COMMAND]
 ### `fetch`
 Fetches all mods from the official API and updates the local `mods.db`.
 ```bash
-uv run python main.py fetch
+uv run main.py fetch
 ```
 
 ### `scan [PATH]`
 Scans the specified folder for installed mods. It remembers the path in `config.json`, so you only need to provide the path once.
 ```bash
-uv run python main.py scan /path/to/server/mods
+uv run main.py scan /path/to/server/mods
 ```
 
 ### `list-active`
 Lists all mods currently installed on the server (from the last scan) along with their author, version, and dependencies.
 ```bash
-uv run python main.py list-active
+uv run main.py list-active
 ```
 
 ### `search <QUERY>`
 Performs a fast full-text search across mod names and summaries in the database.
 ```bash
-uv run python main.py search "decor"
+uv run main.py search "decor"
 ```
 
 ### `tag <TAG_NAME>`
 Lists all mods in the database that have a specific tag.
 ```bash
-uv run python main.py tag "Food"
+uv run main.py tag "Food"
 ```
 
 ### `lookup`
 Resolves Mod IDs to their string identifiers or vice-versa.
 ```bash
 # Find string identifiers for a numeric ID
-uv run python main.py lookup --id 9237
+uv run main.py lookup --id 9237
 
 # Find numeric ID for a string identifier
-uv run python main.py lookup --name bowlmod
+uv run main.py lookup --name bowlmod
 ```
 
 ### `stats`
 Displays summary statistics about the local database and active server mods.
 ```bash
-uv run python main.py stats
+uv run main.py stats
 ```
 
 ## Database Schema

@@ -8,3 +8,8 @@ dependencies = [
     "requests>=2.34.2",
     "typer>=0.26.4",
 ]
+
+[project.scripts]
+vsmods = "main:app"
+
+
