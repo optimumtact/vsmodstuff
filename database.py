@@ -96,6 +96,41 @@ def init_db(conn: sqlite3.Connection):
         FOREIGN KEY (active_mod_id) REFERENCES active_mods (id) ON DELETE CASCADE
     );
     """)
+
+    # Detailed release metadata per mod (from /api/mod/{modid})
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS mod_releases (
+        releaseid INTEGER PRIMARY KEY,
+        modid INTEGER NOT NULL,
+        modversion TEXT,
+        created DATETIME,
+        downloads INTEGER,
+        filename TEXT,
+        changelog TEXT,
+        FOREIGN KEY (modid) REFERENCES mods (modid) ON DELETE CASCADE
+    );
+    """)
+
+    # Game version tags attached to a release (e.g. 1.22.1, 1.22.1-rc.1)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS release_game_versions (
+        releaseid INTEGER,
+        game_version_tag TEXT,
+        PRIMARY KEY (releaseid, game_version_tag),
+        FOREIGN KEY (releaseid) REFERENCES mod_releases (releaseid) ON DELETE CASCADE
+    );
+    """)
+
+    # Cache status for detailed mod endpoint fetches
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS mod_details_cache (
+        modid INTEGER PRIMARY KEY,
+        fetched_at DATETIME,
+        status TEXT,
+        error TEXT,
+        FOREIGN KEY (modid) REFERENCES mods (modid) ON DELETE CASCADE
+    );
+    """)
     
     # Triggers to keep FTS in sync
     cursor.execute("""
@@ -119,5 +154,8 @@ def init_db(conn: sqlite3.Connection):
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_mods_author ON mods(author);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_mods_name ON mods(name);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_mods_lastreleased ON mods(lastreleased);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_mod_releases_modid ON mod_releases(modid);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_release_game_versions_tag ON release_game_versions(game_version_tag);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_mod_details_cache_fetched_at ON mod_details_cache(fetched_at);")
     
     conn.commit()

@@ -67,6 +67,26 @@ Displays summary statistics about the local database and active server mods.
 uv run main.py stats
 ```
 
+### `upgrade-readiness <TARGET_VERSION> [--refresh-cache]`
+Checks whether active local mods have a release compatible with a target Vintage Story version.
+
+Version target semantics:
+- `1.22.1` checks exact tag support for `1.22.1` (with RC/PRE handled separately).
+- `1.22` checks support for any `1.22.x` release tags.
+
+- `Compatible`: at least one release has a matching stable tag (exact for full versions, or any `x` patch in series mode).
+- `Compatible (unstable RC/PRE)`: no exact stable match, but target `-rc.*` or `-pre.*` tags exist.
+- `Compatible (uncertain, no tags)`: releases exist but no game-version tags were published.
+- `Incompatible`: release data exists but no matching tag was found.
+- `Unresolved`: mod ID mapping or API fetch failed.
+
+By default, detailed mod data is reused from cache and only fetched when missing. Use `--refresh-cache` to force refetch for active mods.
+
+```bash
+uv run main.py upgrade-readiness 1.22.1
+uv run main.py upgrade-readiness 1.22.1 --refresh-cache
+```
+
 ## Database Schema
 The tool creates a `mods.db` file with the following structure:
 - `mods`: Core metadata for all mods from the API.

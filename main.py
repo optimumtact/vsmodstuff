@@ -20,6 +20,7 @@ def lookup_wrapper(
 app.command(name="scan")(local.scan)
 app.command(name="list-active")(local.list_active)
 app.command(name="stats")(local.stats)
+app.command(name="upgrade-readiness")(local.upgrade_readiness)
 
 if __name__ == "__main__":
     app()

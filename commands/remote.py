@@ -4,12 +4,103 @@ from typing import Optional
 from database import get_db, init_db
 
 API_URL = "https://mods.vintagestory.at/api/mods"
+DETAIL_API_URL = "https://mods.vintagestory.at/api/mod"
 
 def fetch_mods_api():
     typer.echo(f"Fetching mods from {API_URL}...")
     response = requests.get(API_URL)
     response.raise_for_status()
     return response.json()
+
+
+def fetch_mod_detail_api(modid: int):
+    """Fetch detailed metadata for one mod from /api/mod/{modid}."""
+    response = requests.get(f"{DETAIL_API_URL}/{modid}", timeout=20)
+    response.raise_for_status()
+    data = response.json()
+    return data.get("mod", {})
+
+
+def upsert_mod_detail_cache(conn, modid: int, mod_detail: dict, status: str = "ok", error: Optional[str] = None):
+    """Persist detailed release/tag metadata and cache status for a mod."""
+    cursor = conn.cursor()
+
+    # Replace per-mod release/tag data to avoid stale entries.
+    cursor.execute(
+        "DELETE FROM release_game_versions WHERE releaseid IN (SELECT releaseid FROM mod_releases WHERE modid = ?)",
+        (modid,),
+    )
+    cursor.execute("DELETE FROM mod_releases WHERE modid = ?", (modid,))
+
+    if status == "ok":
+        releases = mod_detail.get("releases", [])
+        if isinstance(releases, list):
+            for release in releases:
+                if not isinstance(release, dict):
+                    continue
+
+                release_id = release.get("releaseid")
+                if release_id is None:
+                    continue
+
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO mod_releases (
+                        releaseid, modid, modversion, created, downloads, filename, changelog
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        release_id,
+                        modid,
+                        release.get("modversion"),
+                        release.get("created"),
+                        release.get("downloads"),
+                        release.get("filename"),
+                        release.get("changelog"),
+                    ),
+                )
+
+                tags = release.get("tags", [])
+                if isinstance(tags, list):
+                    for tag in tags:
+                        if not tag:
+                            continue
+                        cursor.execute(
+                            "INSERT OR IGNORE INTO release_game_versions (releaseid, game_version_tag) VALUES (?, ?)",
+                            (release_id, str(tag)),
+                        )
+
+    cursor.execute(
+        """
+        INSERT OR REPLACE INTO mod_details_cache (modid, fetched_at, status, error)
+        VALUES (?, CURRENT_TIMESTAMP, ?, ?)
+        """,
+        (modid, status, error),
+    )
+
+
+def ensure_mod_detail_cached(conn, modid: int, refresh_cache: bool = False):
+    """
+    Ensure detailed metadata for modid is cached.
+    Returns (status, error_message, fetched_now).
+    """
+    cursor = conn.cursor()
+    cursor.execute("SELECT status FROM mod_details_cache WHERE modid = ?", (modid,))
+    cache_row = cursor.fetchone()
+
+    should_fetch = refresh_cache or cache_row is None or cache_row["status"] != "ok"
+    if not should_fetch:
+        return "ok", None, False
+
+    try:
+        mod_detail = fetch_mod_detail_api(modid)
+        upsert_mod_detail_cache(conn, modid, mod_detail, status="ok", error=None)
+        conn.commit()
+        return "ok", None, True
+    except Exception as exc:
+        upsert_mod_detail_cache(conn, modid, {}, status="error", error=str(exc))
+        conn.commit()
+        return "error", str(exc), True
 
 def fetch():
     """Fetch mods from the API and save them to the database."""
@@ -26,8 +117,17 @@ def fetch():
         cursor = conn.cursor()
         
         typer.echo(f"Processing {len(mods)} mods...")
+        invalidated_count = 0
         
         for mod in mods:
+            modid = mod.get("modid")
+            new_lastreleased = mod.get("lastreleased")
+
+            cursor.execute("SELECT lastreleased FROM mods WHERE modid = ?", (modid,))
+            existing = cursor.fetchone()
+            old_lastreleased = existing["lastreleased"] if existing else None
+            lastreleased_changed = existing is not None and old_lastreleased != new_lastreleased
+
             cursor.execute("""
             INSERT OR REPLACE INTO mods (
                 modid, assetid, downloads, follows, trendingpoints, 
@@ -48,10 +148,9 @@ def fetch():
                 mod.get("side"),
                 mod.get("type"),
                 mod.get("logo"),
-                mod.get("lastreleased")
+                new_lastreleased
             ))
             
-            modid = mod.get("modid")
             modidstrs = mod.get("modidstrs", [])
             if isinstance(modidstrs, list):
                 cursor.execute("DELETE FROM mod_idstrs WHERE modid = ?", (modid,))
@@ -69,8 +168,20 @@ def fetch():
                     if row:
                         tagid = row[0]
                         cursor.execute("INSERT INTO mod_tags (modid, tagid) VALUES (?, ?)", (modid, tagid))
+
+            if lastreleased_changed:
+                # Invalidate detailed release cache if API indicates a new release timeline.
+                cursor.execute(
+                    "DELETE FROM release_game_versions WHERE releaseid IN (SELECT releaseid FROM mod_releases WHERE modid = ?)",
+                    (modid,),
+                )
+                cursor.execute("DELETE FROM mod_releases WHERE modid = ?", (modid,))
+                cursor.execute("DELETE FROM mod_details_cache WHERE modid = ?", (modid,))
+                invalidated_count += 1
                     
         conn.commit()
+        if invalidated_count:
+            typer.echo(f"Invalidated detailed cache for {invalidated_count} mod(s) with changed lastreleased.")
         typer.echo("Successfully updated the database.")
     finally:
         conn.close()
