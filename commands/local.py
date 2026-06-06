@@ -1,11 +1,9 @@
-import json
-import re
 import zipfile
 import typer
 from pathlib import Path
 from typing import Optional
 from database import get_db, init_db
-from utils import load_config, save_config, parse_mod_info
+from utils import load_config, save_config, parse_mod_info, SemVer, VersionTarget
 from commands.remote import ensure_mod_detail_cached
 
 def scan(path: Optional[str]):
@@ -176,58 +174,22 @@ def upgrade_readiness(
     refresh_cache: bool = typer.Option(False, "--refresh-cache", help="Refetch detailed mod info for active mods."),
 ):
     """Check if active mods have releases compatible with a target Vintage Story version."""
-    target_raw = target_version.strip()
-    target = target_raw.lower()
-    if not target:
-        typer.echo("Error: target version cannot be empty.")
+    target_text = target_version.strip()
+    target = VersionTarget.parse(target_text)
+    if target is None:
+        typer.echo("Error: target version must be in 'major.minor' or 'major.minor.patch' format.")
         raise typer.Exit(code=1)
-
-    target_parts = [p for p in target.split(".") if p]
-    wildcard_series_mode = len(target_parts) < 3
-
-    def is_stable_series_match(tag_normalized: str):
-        # If user asks for 1.22, treat it as 1.22.x (stable only in this matcher).
-        if wildcard_series_mode:
-            if not tag_normalized.startswith(f"{target}."):
-                return False
-            remainder = tag_normalized[len(target) + 1 :]
-            if not remainder or not remainder[0].isdigit():
-                return False
-            return "-" not in remainder
-
-        return tag_normalized == target
-
-    def is_unstable_match(tag_normalized: str):
-        if wildcard_series_mode:
-            if not tag_normalized.startswith(f"{target}."):
-                return False
-            return "-rc." in tag_normalized or "-pre." in tag_normalized
-
-        return tag_normalized.startswith(f"{target}-rc.") or tag_normalized.startswith(f"{target}-pre.")
 
     def pick_highest_game_version_tag(tags: list[str]):
         """Pick a single highest semantic game version tag for concise reporting."""
         best_tag = None
-        best_key = None
-
+        best_version = None
         for tag in tags:
-            cleaned = tag.strip().lower()
-            match = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-(rc|pre)\.(\d+))?$", cleaned)
-            if not match:
+            parsed = SemVer.parse(tag)
+            if parsed is None:
                 continue
-
-            major = int(match.group(1))
-            minor = int(match.group(2))
-            patch = int(match.group(3))
-            stage = match.group(4)
-            stage_num = int(match.group(5)) if match.group(5) else 0
-
-            # Stable > rc > pre for same numeric version.
-            stage_rank = 2 if stage is None else (1 if stage == "rc" else 0)
-            key = (major, minor, patch, stage_rank, stage_num)
-
-            if best_key is None or key > best_key:
-                best_key = key
+            if best_version is None or parsed > best_version:
+                best_version = parsed
                 best_tag = tag
 
         if best_tag is not None:
@@ -361,25 +323,22 @@ def upgrade_readiness(
             if tags:
                 any_tag_present = True
 
-            tag_pairs = [(tag, tag.lower()) for tag in tags]
+            parsed_tags = []
+            for tag in tags:
+                parsed = SemVer.parse(tag)
+                if parsed is not None:
+                    parsed_tags.append((tag, parsed))
 
             if stable_match is None:
-                for original_tag, normalized_tag in tag_pairs:
-                    if normalized_tag == target:
-                        stable_match = release
-                        stable_match_tag = original_tag
-                        break
-
-            if stable_match is None:
-                for original_tag, normalized_tag in tag_pairs:
-                    if is_stable_series_match(normalized_tag):
+                for original_tag, parsed_tag in parsed_tags:
+                    if target.matches_stable(parsed_tag):
                         stable_match = release
                         stable_match_tag = original_tag
                         break
 
             if rc_match is None:
-                for original_tag, normalized_tag in tag_pairs:
-                    if is_unstable_match(normalized_tag):
+                for original_tag, parsed_tag in parsed_tags:
+                    if target.matches_unstable(parsed_tag):
                         rc_match = release
                         rc_match_tag = original_tag
                         break
@@ -396,7 +355,7 @@ def upgrade_readiness(
 
         if stable_match is not None:
             payload = dict(base_payload)
-            if wildcard_series_mode:
+            if target.is_series:
                 payload["reason"] = f"matched-stable-series ({target_version}.x)"
             else:
                 payload["reason"] = f"matched-stable-tag ({target_version})"
@@ -405,7 +364,7 @@ def upgrade_readiness(
             buckets["compatible"].append(payload)
         elif rc_match is not None:
             payload = dict(base_payload)
-            if wildcard_series_mode:
+            if target.is_series:
                 payload["reason"] = f"matched-unstable-series ({target_version}.x-rc/-pre)"
             else:
                 payload["reason"] = f"matched-unstable-tag ({target_version}-rc/-pre)"
